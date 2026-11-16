@@ -122,6 +122,14 @@ python3 tool/novel_benchmark/evaluate_sources.py tool/novel_benchmark/fixtures-c
 
 改动标准就是换了一把尺子，旧结果不能和新结果直接比较。
 
+网文题在 `fixtures-webnovel.json`。开发题 `junkyard`《灵气复苏，我在旧货站收执念》是原创的“系统 × 灵气复苏”设定，结构按黄金三章、阶段回报、卷末钩子安排。它挂了 `webnovel` 题材配置，额外检查：
+- 主角是否主动；
+- 爽点是否兑现；
+- 有没有毒点；
+- 金手指是否守规矩；
+
+成对比较也多一项“爽感”。
+
 交叉评分时重复传 `--judge`，例如 `--judge codex/gpt-6-astra --judge codex/gpt-6.1-sol`。报告的数值取评审平均，小字列出各自的分数；稳定性一节会列出评审之间的一致度。所有请求都经记录代理转发到本机 Magpie（127.0.0.1:3425）。
 
 分三类评判：

@@ -34,6 +34,19 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(found['items'][0]['chapters'], [1, 3])
 
 
+class ProfileTests(unittest.TestCase):
+    def test_story_profile_adds_genre_checks_and_dimensions(self):
+        spec = json.loads(subject.SPEC.read_text())
+        ids = [c['id'] for c in subject.checks_for(spec, 'junkyard')]
+        self.assertEqual(ids[:6], [c['id'] for c in spec['chapterChecks']])
+        self.assertEqual(ids[6:], ['active', 'payoff', 'no_poison', 'system'])
+        self.assertIn('payoff_feel', subject.dims_for(spec, 'junkyard'))
+        self.assertNotIn('payoff_feel', subject.dims_for(spec, 'projection'))
+        fixture = json.loads((subject.HERE / 'fixtures-webnovel.json').read_text())
+        story = next(s for s in fixture['stories'] if s['id'] == 'junkyard')
+        self.assertEqual(len(story['chapters']), len(spec['stories']['junkyard']['chapters']), 'one checklist per chapter')
+
+
 class ValidationTests(unittest.TestCase):
     sources = {'C01P0001': '正文。\n', 'C01P0002': '\n'}
 
