@@ -13,6 +13,8 @@ SillyDraft harness 接受 `fixture.json story-id output-dir base-url [reviewer-m
 python3 tool/novel_benchmark/capture_proxy.py build/novel-benchmark/2026-11-05
 ```
 
+记录代理统一使用 `User-Agent: SillyDraft-Benchmark/1.0`，避免 Tianji 将 Python 默认请求标识拦截为 403。已启动的代理需要在当前任务结束后重启才能加载修改；重启后端口会变化，后续命令使用新 `proxy.json` 中的地址。
+
 以下以端口 `50157` 和开发故事 `tidemark` 为例；保留故事 ID 为 `nightbus`。
 每次独立生成使用新目录。同一目录只能运行一个进程，已完成章节可续跑；
 恢复前先核对日志、原生任务状态和进程，不能把仍在工作的任务重复启动。
@@ -109,3 +111,52 @@ python3 tool/novel_benchmark/evaluate_sources.py tool/novel_benchmark/fixtures-c
 ```
 
 `unblinding.json` 记录新协议及脚本哈希；每次 `.resolved.json` 保存被引段落全文。汇总仍用 `summarize_continuity.py`。编号有效不代表论证正确，仍须对关键结论核查前后文。
+
+## 质量评分卡（单章与长线）
+
+用于迭代内置写作提示词，同时给出单章分和长线分，可与固定版本的 InkOS 或另一版本对比。设计见 [评分卡设计](../../docs/superpowers/specs/2026-11-15-quality-scorecard-design.md)。评分标准在 `quality-spec.json`，包括：
+- 通用单章检查点；
+- 成对比较维度；
+- AI 味规则；
+- 各题的章纲检查点和全书检查点（目前只有开发题 `projection`）。
+
+改动标准就是换了一把尺子，旧结果不能和新结果直接比较。
+
+交叉评分时重复传 `--judge`，例如 `--judge codex/gpt-6-astra --judge codex/gpt-6.1-sol`。报告的数值取评审平均，小字列出各自的分数；稳定性一节会列出评审之间的一致度。所有请求都经记录代理转发到本机 Magpie（127.0.0.1:3425）。
+
+分三类评判：
+- **程序指标**：字数和目标比、AI 味密度、段长均匀度、跨章重复句，不调用模型。
+- **检查点**：逐条判 met / partial / violated / uncertain，并给出段落编号。
+- **同章成对比较**：两种先后顺序各评一次。
+
+报告不合成总分。非 `development` 的故事默认拒绝，需显式 `--holdout`。评审与写作模型相同时会给出警告，报告中也会标注。
+
+稳定性：
+- 温度 0，每个单元默认评 3 次（`--samples`），每次的检查点或维度顺序都轮换，取中位数。
+- 报告第一节是稳定性，对照 `quality-spec.json` 的达标线逐项打 ✓ 或 ✗，并列出判断不一致的检查点。没有全部打 ✓ 时，不要用它比较提示词。
+- 成对比较的稳定性看汇总胜率在多次判断间的极差。单次判断常在“胜”与“平”之间摇摆，所以只作诊断。逐章胜率也只作参考，单章对比以检查为准。
+- 有效结果按请求内容缓存在 `build/novel-benchmark/quality-cache/`（可用 `--cache` 指定），换目录重评同一部书会直接复用，分数完全相同。
+
+```sh
+# 不调用模型：
+python3 tool/novel_benchmark/quality.py metrics tool/novel_benchmark/fixtures-continuity.json projection build/novel-benchmark/2026-11-06-continuity/sillydraft-v3-projection
+python3 -m unittest discover -s tool/novel_benchmark -p 'quality_test.py'
+
+# 快速循环：只写前 4 章（在 packages/sillydraft_core 目录执行），之后加大 K，在同一目录续写：
+NOVEL_BENCHMARK_CHAPTERS=4 dart run tool/novel_benchmark.dart ../../tool/novel_benchmark/fixtures-continuity.json projection ../../build/novel-benchmark/<日期>/sillydraft-<版本>-projection http://127.0.0.1:<端口>/sillydraft-<版本>-projection/v1
+
+# 以下调用真实模型；--judge 可重复，建议不要用写作模型当评审：
+python3 tool/novel_benchmark/quality.py check tool/novel_benchmark/fixtures-continuity.json projection <作品目录> <检查输出目录> http://127.0.0.1:<端口>/<名称>/v1 --judge codex/gpt-6-astra
+python3 tool/novel_benchmark/quality.py compare tool/novel_benchmark/fixtures-continuity.json projection <作品目录> build/novel-benchmark/2026-11-06-continuity/inkos-projection <比较输出目录> http://127.0.0.1:<端口>/<名称>/v1 --judge codex/gpt-6-astra --right-label InkOS
+
+# 生成 HTML 评分卡。每个检查目录对应一部书，按传入顺序并排；比较目录的标签与检查目录相同时，并入逐章对照：
+python3 tool/novel_benchmark/quality.py report <报告.html> <检查输出目录>... <比较输出目录>...
+```
+
+续跑规则：
+- 已有有效结果的单元会跳过，作品写长后再运行只补新章节和更长的全书检查。
+- 无效结果原样保留，不会重发；诊断后用 `--attempt 2` 只重跑仍无效的单元，每个单元最多三次。
+- 连接失败、什么都没收到时，可以重发同一次尝试。
+- 前面章节或标准有改动时拒绝续跑，需要换新目录。
+
+判断改动是否有效之前，先比较两次未改代码的生成（例如 `sillydraft-v3-projection` 与 `sillydraft-v3-control-projection`），看清随机波动有多大。
