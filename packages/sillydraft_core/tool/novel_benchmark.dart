@@ -19,6 +19,13 @@ Future<void> main(List<String> args) async {
   if (goals.length != 16 || goals.any((g) => g.isEmpty)) {
     throw const FormatException('Expected 16 nonempty chapter goals');
   }
+  // Fast prompt iteration: stop after K chapters; rerun with a larger K resumes.
+  final limit =
+      int.tryParse(Platform.environment['NOVEL_BENCHMARK_CHAPTERS'] ?? '') ??
+      goals.length;
+  if (limit < 1 || limit > goals.length) {
+    throw FormatException('NOVEL_BENCHMARK_CHAPTERS must be 1-${goals.length}');
+  }
   final output = Directory(args[2])..createSync(recursive: true);
   final snapshot = File('${output.path}/fixture.json');
   final serialized = jsonEncode(fixture);
@@ -93,7 +100,7 @@ Future<void> main(List<String> args) async {
             pointOfView: '第三人称限知',
           )
         : novels.single;
-    for (var i = 0; i < goals.length; i++) {
+    for (var i = 0; i < limit; i++) {
       final number = (i + 1).toString().padLeft(2, '0');
       final doneFile = File('${output.path}/$number.json');
       if (doneFile.existsSync()) continue;
