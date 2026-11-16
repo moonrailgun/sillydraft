@@ -47,7 +47,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             request = urllib.request.Request(
                 self.server.upstream + endpoint,
                 data=body if self.command == "POST" else None,
-                headers={"Content-Type": "application/json", "Authorization": "Bearer magpie"},
+                headers={"Content-Type": "application/json", "Authorization": "Bearer magpie",
+                         "User-Agent": "SillyDraft-Benchmark/1.0"},
                 method=self.command,
             )
             try:
@@ -89,6 +90,7 @@ def self_check():
             pass
     payload = 'data: {"text":"中文"}\n\ndata: [DONE]\n\n'.encode()
     seen = []
+    seen_headers = []
 
     class Stub(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -96,6 +98,7 @@ def self_check():
 
         def do_POST(self):
             seen.append(self.rfile.read(int(self.headers["Content-Length"])))
+            seen_headers.append(self.headers)
             self.send_response(200 if len(seen) == 1 else 429)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
@@ -122,6 +125,8 @@ def self_check():
                     assert response.status == expected_status
                     assert response.read() == payload
             assert seen == [b'{"model":"stub"}'] * 2
+            assert all(h["User-Agent"] == "SillyDraft-Benchmark/1.0" for h in seen_headers), seen_headers
+            assert all(h["Authorization"] == "Bearer magpie" for h in seen_headers)
         finally:
             for server in (proxy, upstream):
                 server.shutdown()
@@ -133,7 +138,7 @@ def self_check():
         metadata = [json.loads(p.read_text()) for p in proxy.output.glob("test/http/*.meta.json")]
         assert len(metadata) == 2 and all(m["complete"] for m in metadata)
         assert sorted(m["status"] for m in metadata) == [200, 429]
-    print("route, streaming bytes and HTTP error self-checks passed")
+    print("route, upstream headers, streaming bytes and HTTP error self-checks passed")
 
 
 if __name__ == "__main__":
