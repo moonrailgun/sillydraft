@@ -38,8 +38,9 @@ class ProfileTests(unittest.TestCase):
     def test_story_profile_adds_genre_checks_and_dimensions(self):
         spec = json.loads(subject.SPEC.read_text())
         ids = [c['id'] for c in subject.checks_for(spec, 'junkyard')]
-        self.assertEqual(ids[:6], [c['id'] for c in spec['chapterChecks']])
-        self.assertEqual(ids[6:], ['active', 'payoff', 'no_poison', 'system'])
+        common = len(spec['chapterChecks'])
+        self.assertEqual(ids[:common], [c['id'] for c in spec['chapterChecks']])
+        self.assertEqual(ids[common:], ['active', 'payoff', 'no_poison', 'earned', 'system'])
         self.assertIn('payoff_feel', subject.dims_for(spec, 'junkyard'))
         self.assertNotIn('payoff_feel', subject.dims_for(spec, 'projection'))
         fixture = json.loads((subject.HERE / 'fixtures-webnovel.json').read_text())
@@ -219,9 +220,13 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(stability['unstable'], [('ending', 3)])
         self.assertEqual(subject.check_summary(args.output)['chapters'][0]['common'], [1.0],
                          'the median outvotes one dissenting sample')
-        self.assertEqual([round(stability[k][0], 2) for k in ('exact', 'binary', 'spread')], [0.87, 0.87, 0.14],
-                         '20 of 23 items agree in every sample')
-        self.assertFalse(subject.passes(stability['binary'], 0.90, True))
+        common = len(json.loads(subject.SPEC.read_text())['chapterChecks'])
+        items = (2 + common) + (1 + common) + (1 + common) + 1  # outline items per chapter, plus one book item
+        spread = (1 / (2 + common) + 2 / (1 + common)) / 3  # sample 3 fails one item in each chapter
+        self.assertEqual([round(stability[k][0], 4) for k in ('exact', 'binary', 'spread')],
+                         [round((items - 3) / items, 4)] * 2 + [round(spread, 4)],
+                         'every item but the three dissenting endings agrees in all samples')
+        self.assertFalse(subject.passes(stability['binary'], 1.0, True), 'any disagreement misses a perfect gate')
 
     def test_pairwise_stability_reads_aggregate_spread(self):
         Judge.flaky_pair = True
