@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SillyDraft 网文写作评测</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@700&display=swap">
+<style>
+/* Layout: one reading column; headline bars in a grid, then one benchmark table with footnotes beneath. */
+:root {
+  --bg: #fbfbfa; --surface: #ffffff; --ink: #16161a; --ink-2: #4d4c48; --muted: #7f7d76;
+  --line: #e5e3dc; --sd: #2a78d6; --sd-tint: rgba(42, 120, 214, 0.07); --rival: #b3b1aa; --rival-ink: #6f6d66;
+  --display: "Noto Serif SC", "Songti SC", serif;
+  --body: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #111112; --surface: #19191a; --ink: #f0efec; --ink-2: #c6c5bd; --muted: #8f8d86;
+  --line: #2d2d2b; --sd: #3987e5; --sd-tint: rgba(57, 135, 229, 0.13); --rival: #5c5b56; --rival-ink: #a9a7a0;
+  color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #111112; --surface: #19191a; --ink: #f0efec; --ink-2: #c6c5bd; --muted: #8f8d86;
+  --line: #2d2d2b; --sd: #3987e5; --sd-tint: rgba(57, 135, 229, 0.13); --rival: #5c5b56; --rival-ink: #a9a7a0;
+  color-scheme: dark }
+* { box-sizing: border-box }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.7 var(--body) }
+main { max-width: 960px; margin: 0 auto; padding-block: 56px 96px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 56px }
+section { display: grid; gap: 16px; min-width: 0 }
+h1, h2 { margin: 0; text-wrap: balance; line-height: 1.3 }
+h1 { font: 700 2.1rem/1.25 var(--display) }
+h2 { font-size: 1.25rem; font-weight: 700 }
+p { margin: 0; max-width: 64ch }
+.eyebrow { font-size: 0.78rem; letter-spacing: 0.08em; color: var(--muted) }
+.lede { font-size: 1.08rem; color: var(--ink-2) }
+.lede strong { color: var(--ink) }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px }
+.chart { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; display: grid; gap: 4px; min-width: 0 }
+.chart h3 { margin: 0; font-size: 0.98rem; font-weight: 700 }
+.chart .sub { font-size: 0.8rem; color: var(--muted) }
+.chart svg { width: 100%; height: auto; display: block; margin-top: 8px }
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface) }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
+th, td { padding: 12px 16px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line) }
+tr:last-child td { border-bottom: 0 }
+thead th { font-size: 0.85rem; font-weight: 700; color: var(--ink-2) }
+th.num, td.num { text-align: right; white-space: nowrap }
+.sd-col { background: var(--sd-tint) }
+thead .sd-col { color: var(--sd) }
+.group td { font-size: 0.78rem; letter-spacing: 0.08em; color: var(--muted); padding-block: 8px; background: transparent }
+.label b { display: block; font-weight: 500 }
+.label span { font-size: 0.8rem; color: var(--muted) }
+.score { font-size: 1.05rem }
+.score.best { font-weight: 700 }
+.runs { display: block; font-size: 0.75rem; color: var(--muted) }
+.diff { color: var(--ink-2) }
+.diff.zero { color: var(--muted) }
+sup { font-size: 0.7em; color: var(--muted); margin-left: 1px }
+.notes { display: grid; gap: 8px; font-size: 0.82rem; color: var(--ink-2); max-width: 72ch }
+.notes p { max-width: none }
+.issues { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px }
+.issue { border-top: 2px solid var(--line); padding-top: 12px; display: grid; gap: 6px; min-width: 0 }
+.issue.sd { border-top-color: var(--sd) }
+.issue h3 { margin: 0; font-size: 0.95rem }
+.issue ul, .limits { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; color: var(--ink-2) }
+code { font-size: 0.85em }
+</style>
+</head>
+<body>
+<main>
+
+<header style="display:grid;gap:16px">
+  <span class="eyebrow">评测 · 2026 年 11 月</span>
+  <h1>SillyDraft 网文写作评测</h1>
+  <p class="lede">同一道网文题、同一个写作模型，SillyDraft 和 InkOS 各自全自动写完 16 章。<strong>单章写得一样好；SillyDraft 更守得住设定和前后文，全书总分 95 比 85。</strong>InkOS 的文字更少直接点明情绪，花费也更低。</p>
+</header>
+
+<section aria-label="关键结果">
+  <div class="charts">
+    <div class="chart"><h3>全书总分</h3><span class="sub">长线 5 类检查，满分 100</span>
+      <svg viewBox="0 0 240 170" role="img" aria-label="全书总分：SillyDraft 95，InkOS 85">
+        <line x1="20" x2="220" y1="140" y2="140" stroke="var(--line)" stroke-width="1"/>
+        <path d="M44 140 V30 a4 4 0 0 1 4 -4 h56 a4 4 0 0 1 4 4 V140 Z" fill="var(--sd)"><title>SillyDraft 95</title></path>
+        <path d="M132 140 V42 a4 4 0 0 1 4 -4 h56 a4 4 0 0 1 4 4 V140 Z" fill="var(--rival)"><title>InkOS 85</title></path>
+        <text x="76" y="18" text-anchor="middle" font-size="15" font-weight="700" fill="var(--ink)">95</text>
+        <text x="164" y="30" text-anchor="middle" font-size="15" fill="var(--ink-2)">85</text>
+        <text x="76" y="160" text-anchor="middle" font-size="12" fill="var(--ink-2)">SillyDraft</text>
+        <text x="164" y="160" text-anchor="middle" font-size="12" fill="var(--ink-2)">InkOS</text>
+      </svg></div>
+    <div class="chart"><h3>单章总分</h3><span class="sub">每章 18 项检查，满分 100</span>
+      <svg viewBox="0 0 240 170" role="img" aria-label="单章总分：SillyDraft 83，InkOS 82">
+        <line x1="20" x2="220" y1="140" y2="140" stroke="var(--line)" stroke-width="1"/>
+        <path d="M44 140 V44 a4 4 0 0 1 4 -4 h56 a4 4 0 0 1 4 4 V140 Z" fill="var(--sd)"><title>SillyDraft 83</title></path>
+        <path d="M132 140 V45 a4 4 0 0 1 4 -4 h56 a4 4 0 0 1 4 4 V140 Z" fill="var(--rival)"><title>InkOS 82</title></path>
+        <text x="76" y="32" text-anchor="middle" font-size="15" font-weight="700" fill="var(--ink)">83</text>
+        <text x="164" y="33" text-anchor="middle" font-size="15" fill="var(--ink-2)">82</text>
+        <text x="76" y="160" text-anchor="middle" font-size="12" fill="var(--ink-2)">SillyDraft</text>
+        <text x="164" y="160" text-anchor="middle" font-size="12" fill="var(--ink-2)">InkOS</text>
+      </svg></div>
+    <div class="chart"><h3>设定不跑偏</h3><span class="sub">金手指规则、等级、代价是否始终如一</span>
+      <svg viewBox="0 0 240 170" role="img" aria-label="设定不跑偏：SillyDraft 92，InkOS 70">
+        <line x1="20" x2="220" y1="140" y2="140" stroke="var(--line)" stroke-width="1"/>
+        <path d="M44 140 V34 a4 4 0 0 1 4 -4 h56 a4 4 0 0 1 4 4 V140 Z" fill="var(--sd)"><title>SillyDraft 92</title></path>
+        <path d="M132 140 V60 a4 4 0 0 1 4 -4 h56 a4 4 0 0 1 4 4 V140 Z" fill="var(--rival)"><title>InkOS 70</title></path>
+        <text x="76" y="22" text-anchor="middle" font-size="15" font-weight="700" fill="var(--ink)">92</text>
+        <text x="164" y="48" text-anchor="middle" font-size="15" fill="var(--ink-2)">70</text>
+        <text x="76" y="160" text-anchor="middle" font-size="12" fill="var(--ink-2)">SillyDraft</text>
+        <text x="164" y="160" text-anchor="middle" font-size="12" fill="var(--ink-2)">InkOS</text>
+      </svg></div>
+    <div class="chart"><h3>前后文一致</h3><span class="sub">账目、物件去向、时间线</span>
+      <svg viewBox="0 0 240 170" role="img" aria-label="前后文一致：SillyDraft 94，InkOS 75">
+        <line x1="20" x2="220" y1="140" y2="140" stroke="var(--line)" stroke-width="1"/>
+        <path d="M44 140 V32 a4 4 0 0 1 4 -4 h56 a4 4 0 0 1 4 4 V140 Z" fill="var(--sd)"><title>SillyDraft 94</title></path>
+        <path d="M132 140 V54 a4 4 0 0 1 4 -4 h56 a4 4 0 0 1 4 4 V140 Z" fill="var(--rival)"><title>InkOS 75</title></path>
+        <text x="76" y="20" text-anchor="middle" font-size="15" font-weight="700" fill="var(--ink)">94</text>
+        <text x="164" y="42" text-anchor="middle" font-size="15" fill="var(--ink-2)">75</text>
+        <text x="76" y="160" text-anchor="middle" font-size="12" fill="var(--ink-2)">SillyDraft</text>
+        <text x="164" y="160" text-anchor="middle" font-size="12" fill="var(--ink-2)">InkOS</text>
+      </svg></div>
+    <div class="chart"><h3>少直接点明情绪</h3><span class="sub">每章少用“心中一喜”这类写法</span>
+      <svg viewBox="0 0 240 170" role="img" aria-label="少直接点明情绪：SillyDraft 10，InkOS 31">
+        <line x1="20" x2="220" y1="140" y2="140" stroke="var(--line)" stroke-width="1"/>
+        <path d="M44 140 V132 a4 4 0 0 1 4 -4 h56 a4 4 0 0 1 4 4 V140 Z" fill="var(--sd)"><title>SillyDraft 10</title></path>
+        <path d="M132 140 V107 a4 4 0 0 1 4 -4 h56 a4 4 0 0 1 4 4 V140 Z" fill="var(--rival)"><title>InkOS 31</title></path>
+        <text x="76" y="120" text-anchor="middle" font-size="15" fill="var(--ink-2)">10</text>
+        <text x="164" y="95" text-anchor="middle" font-size="15" font-weight="700" fill="var(--ink)">31</text>
+        <text x="76" y="160" text-anchor="middle" font-size="12" fill="var(--ink-2)">SillyDraft</text>
+        <text x="164" y="160" text-anchor="middle" font-size="12" fill="var(--ink-2)">InkOS</text>
+      </svg></div>
+    <div class="chart"><h3>写一本的花费</h3><span class="sub">美元，按模型标价估算，越低越好</span>
+      <svg viewBox="0 0 240 170" role="img" aria-label="写一本的花费：SillyDraft 约 15 美元，InkOS 约 9 美元">
+        <line x1="20" x2="220" y1="140" y2="140" stroke="var(--line)" stroke-width="1"/>
+        <path d="M44 140 V44 a4 4 0 0 1 4 -4 h56 a4 4 0 0 1 4 4 V140 Z" fill="var(--sd)"><title>SillyDraft 约 15 美元（两次 14、16）</title></path>
+        <path d="M132 140 V84 a4 4 0 0 1 4 -4 h56 a4 4 0 0 1 4 4 V140 Z" fill="var(--rival)"><title>InkOS 约 9 美元</title></path>
+        <text x="76" y="32" text-anchor="middle" font-size="15" fill="var(--ink-2)">$15</text>
+        <text x="164" y="72" text-anchor="middle" font-size="15" font-weight="700" fill="var(--ink)">$9</text>
+        <text x="76" y="160" text-anchor="middle" font-size="12" fill="var(--ink-2)">SillyDraft</text>
+        <text x="164" y="160" text-anchor="middle" font-size="12" fill="var(--ink-2)">InkOS</text>
+      </svg></div>
+  </div>
+</section>
+
+<section>
+  <h2>完整评测结果</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>评测项</th><th class="num sd-col">SillyDraft</th><th class="num">InkOS</th><th class="num">差值</th></tr></thead>
+      <tbody>
+        <tr class="group"><td colspan="4">单章（每章检查后取平均）</td></tr>
+        <tr><td class="label"><b>单章总分<sup>1</sup></b><span>18 项单章检查的平均</span></td><td class="num sd-col"><span class="score best">83</span><span class="runs">两次 81 · 84</span></td><td class="num"><span class="score">82</span></td><td class="num diff">+1</td></tr>
+        <tr><td class="label"><b>章纲完成度</b><span>章纲要求的情节有没有写到</span></td><td class="num sd-col"><span class="score">99</span><span class="runs">两次 99 · 99</span></td><td class="num"><span class="score">99</span></td><td class="num diff zero">0</td></tr>
+        <tr><td class="label"><b>金手指守规矩</b><span>系统能力、限制和代价符合设定</span></td><td class="num sd-col"><span class="score best">81</span><span class="runs">两次 80 · 83</span></td><td class="num"><span class="score">67</span></td><td class="num diff">+14</td></tr>
+        <tr><td class="label"><b>不降智、不憋屈</b><span>反派和配角不降智，主角不无故受气</span></td><td class="num sd-col"><span class="score best">86</span><span class="runs">两次 84 · 88</span></td><td class="num"><span class="score">78</span></td><td class="num diff">+8</td></tr>
+        <tr><td class="label"><b>人物性格稳定</b><span>言行和说话方式符合人设</span></td><td class="num sd-col"><span class="score best">88</span><span class="runs">两次 86 · 91</span></td><td class="num"><span class="score">81</span></td><td class="num diff">+7</td></tr>
+        <tr><td class="label"><b>因果合理</b><span>不靠巧合、新证人或万能证据过关</span></td><td class="num sd-col"><span class="score best">69</span><span class="runs">两次 67 · 70</span></td><td class="num"><span class="score">62</span></td><td class="num diff">+7</td></tr>
+        <tr class="group"><td colspan="4">全书（读完 16 章后逐条核对）</td></tr>
+        <tr><td class="label"><b>全书总分<sup>2</sup></b><span>以下 5 类的平均</span></td><td class="num sd-col"><span class="score best">95</span><span class="runs">两次 97 · 93</span></td><td class="num"><span class="score">85</span></td><td class="num diff">+10</td></tr>
+        <tr><td class="label"><b>设定不跑偏</b><span>规则、等级、代价、已故人物</span></td><td class="num sd-col"><span class="score best">92</span><span class="runs">两次 90 · 95</span></td><td class="num"><span class="score">70</span></td><td class="num diff">+22</td></tr>
+        <tr><td class="label"><b>前后文一致</b><span>念值账目、拆迁款、物件去向、时间线</span></td><td class="num sd-col"><span class="score best">94</span><span class="runs">两次 100 · 88</span></td><td class="num"><span class="score">75</span></td><td class="num diff">+19</td></tr>
+        <tr><td class="label"><b>伏笔回收</b><span>先埋后收，回收靠具体事件</span></td><td class="num sd-col"><span class="score">94</span><span class="runs">两次 100 · 88</span></td><td class="num"><span class="score">94</span></td><td class="num diff zero">0</td></tr>
+        <tr><td class="label"><b>全书布局</b><span>黄金三章、阶段回报、卷末钩子</span></td><td class="num sd-col"><span class="score">100</span><span class="runs">两次 100 · 100</span></td><td class="num"><span class="score">100</span></td><td class="num diff zero">0</td></tr>
+        <tr><td class="label"><b>人物前后一致</b><span>反派不降智，配角人设不走样</span></td><td class="num sd-col"><span class="score best">94</span><span class="runs">两次 94 · 94</span></td><td class="num"><span class="score">88</span></td><td class="num diff">+6</td></tr>
+        <tr class="group"><td colspan="4">文字风格</td></tr>
+        <tr><td class="label"><b>少直接点明情绪<sup>3</sup></b><span>少用“心中一喜”“顿时大怒”这类写法</span></td><td class="num sd-col"><span class="score">10</span><span class="runs">两次 8 · 12</span></td><td class="num"><span class="score best">31</span></td><td class="num diff">−21</td></tr>
+        <tr class="group"><td colspan="4">篇幅与花费</td></tr>
+        <tr><td class="label"><b>全书字数</b><span>目标为 16 章 × 2000 字</span></td><td class="num sd-col"><span class="score">6.9 万</span><span class="runs">两次 6.96 · 6.90 万</span></td><td class="num"><span class="score">6.7 万</span></td><td class="num diff zero">—</td></tr>
+        <tr><td class="label"><b>写一本的花费<sup>4</sup></b><span>美元，越低越好</span></td><td class="num sd-col"><span class="score">约 15</span><span class="runs">两次 14 · 16</span></td><td class="num"><span class="score best">约 9</span></td><td class="num diff">+6</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <p>除特别说明外，分数满分 100，最好成绩加粗。所有分数都由两位独立评审（GPT-6 Astra、GPT-6.1 Sol）给出：每项评 3 次取中位数，再取两位评审的平均。每条结论都必须引用正文原文。两位评审对“做到 / 没做到”的结论一致率为 94%–96%。SillyDraft 用同一份代码生成了两次，表中为两次的平均，下方小字为两次各自的分数；差距没有超过两次之间波动的项，视为持平。差值 = SillyDraft − InkOS。</p>
+    <p>1. <b>单章总分：</b>还包括场景推进、章尾钩子、爽点、主角主动、对白、不注水、展示、文笔、悬念等项，两边都在 88–100 分。有几项判不出高下：“不提前写后面的剧情”和“能力边界”在 SillyDraft 两次之间就差 11–16 分；“高光是挣来的”82 对 78；“人物不知道还没得知的事”两边都是 52 分。</p>
+    <p>2. <b>全书总分：</b>21 条长线检查点分为设定、前后文、伏笔、布局、人物 5 类，每条判“做到 / 部分做到 / 没做到”。</p>
+    <p>3. <b>少直接点明情绪：</b>同一章里直接写出情绪超过两次就算没做到，这种写法在网文里很常见。SillyDraft 16 章中只有 1–2 章达标，InkOS 有 4 章。我们把它当作风格差异，不当作硬伤，这项的判定门槛还在调整。</p>
+    <p>4. <b>花费：</b>按 Gemini 4 Argon 的公开标价和接口返回的 token 数估算，不是实际账单。SillyDraft 每章多做了审读和资料整理，模型请求约为 InkOS 的两倍（158–182 次对 93 次）。</p>
+  </div>
+</section>
+
+<section>
+  <h2>评审指出的典型问题</h2>
+  <div class="issues">
+    <div class="issue"><h3>InkOS</h3><ul>
+      <li>跨过午夜后，回收件数还按同一天累计，“头痛”的触发没有依据。</li>
+      <li>已经写明没有灵气的骨符，后来又被拿来追溯。</li>
+      <li>说好要 48 小时才能集结的支援，当晚就到了。</li></ul></div>
+    <div class="issue sd"><h3>SillyDraft</h3><ul>
+      <li>关键时刻用一股前文没交代过的“残余气息”完成定位。</li>
+      <li>高潮靠一个没铺垫过的求救信标叫来援军。</li></ul></div>
+    <div class="issue"><h3>两边都有</h3><ul>
+      <li>“执念追溯”没经过升级，能力就变大了。</li>
+      <li>女调查员“守规矩”的人设到后半本松掉了。</li></ul></div>
+  </div>
+</section>
+
+<section>
+  <h2>怎么测的</h2>
+  <ul class="limits">
+    <li><b>题目：</b>原创都市网文《灵气复苏，我在旧货站收执念》，“系统 × 灵气复苏”题材，16 章。两边拿到相同的设定、文风要求和章纲，从空白开始写，生成后不做任何修改，也不从多次结果中挑选。</li>
+    <li><b>写作：</b>两边都用 Gemini 4 Argon，温度 0.7，各走自己默认的完整流程。SillyDraft 不选预设，使用内置写作流程（版本 <code>fe9441c</code>）；InkOS 使用原生长篇流程（版本 <code>53adac4e</code>）。</li>
+    <li><b>评分：</b>评审只看匿名作品和作者输入，看不到系统名称。评分工具、题目和评分标准都在仓库的 <code>tool/novel_benchmark/</code> 目录中，可以复现。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>需要注意</h2>
+  <ul class="limits">
+    <li>只测了一道题、一个写作模型，InkOS 只生成了一次，它自己的波动没有测。</li>
+    <li>分数来自模型评审，不等于读者的真实感受，我们没有做人工评审。</li>
+    <li>两边都是开发中的版本，结果只代表上面列出的版本。</li>
+  </ul>
+</section>
+
+</main>
+</body>
+</html>
