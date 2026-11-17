@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "stability": {"exact": 0.85, "binary": 0.90, "spread": 0.10, "pairSpread": 0.05, "order": 0.75, "judgeBinary": 0.80},
+  "stability": {"exact": 0.85, "binary": 0.90, "spread": 0.10, "judgeBinary": 0.80},
   "aiTone": {
     "contrast": "不是[^。！？\\n]{1,20}?而是|不仅[^。！？\\n]{1,20}?(?:更|还|也)",
     "dash": "——",

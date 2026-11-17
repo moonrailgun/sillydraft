@@ -863,10 +863,11 @@ def render_html(summaries):
                     f'<td><span class="note">诊断，不设线</span></td></tr>']
     for p in pairs:
         s = p['stability']
-        out += [f'<tr><td>{esc(" 对 ".join(p["labels"]))} 成对</td><td>维度胜率多次判断极差（最大）</td>'
-                f'<td class="num">{nums(s["widest"])}</td><td>{gate_chip(s["widest"], gates["pairSpread"], False)}</td></tr>',
+        reference = '<span class="note">仅供参考，不设线</span>'
+        out += [f'<tr><td>{esc(" 对 ".join(p["labels"]))} 成对（仅供参考）</td><td>维度胜率多次判断极差（最大）</td>'
+                f'<td class="num">{nums(s["widest"])}</td><td>{reference}</td></tr>',
                 f'<tr><td></td><td>交换先后顺序后一致</td><td class="num">{nums(s["order"])}</td>'
-                f'<td>{gate_chip(s["order"], gates["order"], True)}</td></tr>',
+                f'<td>{reference}</td></tr>',
                 f'<tr><td></td><td>单次判断完全一致</td><td class="num">{nums(s["exact"])}</td>'
                 f'<td><span class="note">诊断，不设线</span></td></tr>']
         if p['judgeDirection'] is not None:
@@ -909,7 +910,7 @@ def render_html(summaries):
             out.append(row(esc(cat), [c['categories'].get(cat, [None]) for c in checks], 'high'))
     for p in pairs:
         if all(label in [c['label'] for c in checks] for label in p['labels']):
-            out.append(group(f'成对比较（{esc(" 对 ".join(p["labels"]))}）'))
+            out.append(group(f'成对比较（{esc(" 对 ".join(p["labels"]))}，仅供参考）'))
             rates = {p['labels'][0]: p['rate'], p['labels'][1]: [None if r is None else 1 - r for r in p['rate']]}
             out.append(row('总胜率', [rates.get(c['label']) for c in checks], 'high'))
     out.append(group('篇幅与 AI 味'))
@@ -951,7 +952,8 @@ def render_html(summaries):
 
     for p in pairs:
         left, right = p['labels']
-        out.append(f'<section><h2>成对比较：{esc(left)} 对 {esc(right)}</h2><p class="lede">同一章两部作品放在一起比，'
+        out.append(f'<section><h2>成对比较：{esc(left)} 对 {esc(right)}</h2><p class="lede">仅供参考：成对比较在 2026-11-17 的检验中'
+                   f'没有通过稳定性要求，不用来判断版本高低，主观质量以逐条检查为准。同一章两部作品放在一起比，'
                    f'两种先后顺序各评一次。数值为 {esc(left)} 的胜率（胜 1、平 0.5、负 0），0.50 表示持平，'
                    f'低于 0.50 表示 {esc(right)} 更好。</p><div class="table-wrap"><table><tr><th>维度</th>'
                    f'<th class="num">{esc(left)} 胜率</th><th></th><th class="num">多次极差</th>'
