@@ -377,7 +377,7 @@ def combine(values):
 
 def mean(values):
     values = [v for v in values if v is not None]
-    return statistics.mean(values) if values else None
+    return float(statistics.mean(values)) if values else None  # a mean of flags stays a rate, not 1
 
 
 def passes(values, threshold, at_least):
