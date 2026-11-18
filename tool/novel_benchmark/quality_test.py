@@ -19,12 +19,14 @@ GOALS = ['第一章目标', '第二章目标', '第三章目标', '第四章目�
 class MetricsTests(unittest.TestCase):
     def test_counts_markers_per_thousand_hanzi(self):
         spec = json.loads(subject.SPEC.read_text())
-        text = '他不是生气而是害怕——仿佛听见什么。他竟然笑了。\n\n短段。'
+        text = '他不是生气而是害怕——仿佛听见什么。他竟然笑了，心里一喜。\n\n短段。'
         m = subject.chapter_metrics(text, spec, 10)
-        self.assertEqual(m['hanzi'], 22)
-        self.assertEqual(m['targetRatio'], 2.2)
+        self.assertEqual(m['hanzi'], 26)
+        self.assertEqual(m['targetRatio'], 2.6)
+        expected = round(1000 / 26, 2)
         self.assertEqual({k: v for k, v in m['perThousand'].items() if v},
-                         {'contrast': 45.45, 'dash': 45.45, 'vague': 45.45, 'surprise': 45.45})
+                         {'contrast': expected, 'dash': expected, 'vague': expected,
+                          'surprise': expected, 'emotion': expected})
         self.assertEqual(m['shortParagraphs'], 0.5)
 
     def test_repeated_sentences_span_chapters(self):
@@ -166,6 +168,7 @@ class EndToEndTests(unittest.TestCase):
         book = json.loads(self.user('until 是该项最晚涉及的章：\n').split('until 是该项最晚涉及的章：\n')[1].split('\n')[0])
         self.assertEqual([i['id'] for i in book], ['X1'], 'items past the written chapters wait')
         chapter_one = self.user('本次只评第1章')
+        self.assertIn('本章目标约 10 汉字，实际 7 汉字', chapter_one)
         self.assertIn('"O1"', chapter_one)
         self.assertIn('"progress"', chapter_one)
         self.assertNotIn('"split"', chapter_one)
@@ -259,6 +262,23 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(subject.combine([1.0, 0.0]), 0.5)
         self.assertEqual(subject.combine([1.0, None, None]), None)
         self.assertEqual(subject.combine([0.0, 0.0, None]), 0.0)
+
+        one_present = subject.judged_items([({'checks': [{'id': 'O1', 'verdict': 'met', 'reason': '做到', 'sources': ['C01P0001']}]},
+                                             {'C01P0001': '正文'}), None, None])
+        settled_missing = subject.settle(one_present['O1'])
+        self.assertIsNone(settled_missing['score'])
+        self.assertEqual(settled_missing['verdict'], 'uncertain')
+        self.assertEqual(settled_missing['samples'], ['met', 'missing', 'missing'])
+
+        split_vote = subject.settle([
+            {'verdict': 'met', 'reason': '甲理由', 'quote': 'A'},
+            {'verdict': 'violated', 'reason': '乙理由', 'quote': 'B'},
+            None,
+        ])
+        self.assertEqual(split_vote['score'], 0.5)
+        self.assertEqual(split_vote['verdict'], 'partial')
+        self.assertIn('甲理由', split_vote['reason'])
+        self.assertIn('乙理由', split_vote['reason'])
 
     def test_holdout_sealed_and_judge_failures_retained(self):
         with self.assertRaises(AssertionError):

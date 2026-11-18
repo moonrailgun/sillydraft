@@ -299,7 +299,9 @@ def check(args):
                         f'<第{n}章>', *[f'[{k}] {v}' for k, v in own.items()], f'</第{n}章>']
                 cells.append((f'j{j}-c{n:02}-s{sample}', *check_cell(
                     model, sample, chapter_items(story, spec, n),
-                    [plan, author_input(story), f'本次只评第{n}章。检查点：'], body, own, 8000)))
+                    [plan, author_input(story),
+                     f'本章目标约 {fixture["chapterCharacters"]} 汉字，实际 {hanzi(chapters[n - 1])} 汉字。',
+                     f'本次只评第{n}章。检查点：'], body, own, 8000)))
             items = book_items(story, spec, len(chapters))
             if items:
                 body = ['<匿名作品>', *[f'[{k}] {v}' for k, v in sources.items()], '</匿名作品>']
@@ -385,25 +387,38 @@ def passes(values, threshold, at_least):
 
 
 def judged_items(samples):
-    """item id -> one entry per sample with a result: verdict, reason and first cited paragraph."""
+    """item id -> one entry per sample slot (None when missing): verdict, reason and first cited paragraph."""
     table = {}
-    for sample in samples:
-        if sample:
-            result, resolved = sample
-            for item in result['checks']:
-                table.setdefault(item['id'], []).append({
-                    'verdict': item['verdict'], 'reason': item['reason'],
-                    'quote': resolved.get(item['sources'][0], '').strip()[:240] if item['sources'] else ''})
+    for index, sample in enumerate(samples):
+        if not sample:
+            continue
+        result, resolved = sample
+        for item in result['checks']:
+            slots = table.setdefault(item['id'], [None] * len(samples))
+            slots[index] = {
+                'verdict': item['verdict'], 'reason': item['reason'],
+                'quote': resolved.get(item['sources'][0], '').strip()[:240] if item['sources'] else ''}
     return table
 
 
 def settle(entries):
-    """Majority verdict of an item, with the reason of a sample that agrees with it."""
-    score = combine([VERDICTS.get(e['verdict']) for e in entries])
+    """Majority verdict across sample slots; returns uncertain if too many slots are missing."""
+    present = [e for e in entries if e]
+    score = combine([VERDICTS.get(e['verdict']) if e else None for e in entries])
     verdict = next((v for v, s in VERDICTS.items() if s == score), 'uncertain')
-    chosen = next((e for e in entries if e['verdict'] == verdict), entries[0])
-    return {'score': score, 'verdict': verdict, 'samples': [e['verdict'] for e in entries],
-            'reason': chosen['reason'], 'quote': chosen['quote']}
+    matching = [e for e in present if e['verdict'] == verdict]
+    if matching:
+        chosen = matching[0]
+        reason = chosen['reason']
+    elif score == 0.5 and len({e['verdict'] for e in present}) > 1:
+        chosen = present[0]
+        reason = '；'.join(f'{e["verdict"]}: {e["reason"]}' for e in present)
+    else:
+        chosen = present[0] if present else {'reason': '', 'quote': ''}
+        reason = chosen['reason']
+    return {'score': score, 'verdict': verdict,
+            'samples': [e['verdict'] if e else 'missing' for e in entries],
+            'reason': reason, 'quote': chosen['quote']}
 
 
 def origin(run):
@@ -436,7 +451,7 @@ def check_summary(directory):
     exact, binary, unstable = {j: [] for j in per}, {j: [] for j in per}, {}
     for (j, cell), table in cells.items():
         for item, entries in table.items():
-            verdicts = [e['verdict'] for e in entries]
+            verdicts = [e['verdict'] for e in entries if e]
             if len(verdicts) < samples:
                 continue
             exact[j].append(len(set(verdicts)) == 1)
@@ -724,19 +739,19 @@ chart.addEventListener('mouseleave', () => { tip.hidden = true; guide.style.opac
 
 
 AI_TONE_NAMES = {'contrast': '对举句式（不是……而是）', 'dash': '破折号', 'face': '神态套话', 'surprise': '惊讶词',
-                 'vague': '模糊比喻词'}
+                 'vague': '模糊比喻词', 'emotion': '直接点名情绪'}
 
 
 def esc(value):
     return html.escape(str(value))
 
 
-def num(value):
-    return '—' if value is None else str(value) if isinstance(value, int) else f'{value:.2f}'
+def num(value, digits=2):
+    return '—' if value is None else str(value) if isinstance(value, int) else f'{value:.{digits}f}'
 
 
-def nums(values):
-    return ' / '.join(num(v) for v in values)
+def nums(values, digits=2):
+    return ' / '.join(num(v, digits) for v in values)
 
 
 def verdict_chip(result):
@@ -849,17 +864,17 @@ def render_html(summaries):
                '<div class="table-wrap"><table><tr><th>评分</th><th>指标</th><th class="num">结果</th><th>达标线</th></tr>')
     for c in checks:
         s = c['stability']
-        out += [f'<tr><td>{esc(c["label"])} 检查</td><td>逐条完全一致</td><td class="num">{nums(s["exact"])}</td>'
+        out += [f'<tr><td>{esc(c["label"])} 检查</td><td>逐条完全一致</td><td class="num">{nums(s["exact"], 3)}</td>'
                 f'<td>{gate_chip(s["exact"], gates["exact"], True)}</td></tr>',
-                f'<tr><td></td><td>只看“做到 / 没做到”时一致</td><td class="num">{nums(s["binary"])}</td>'
+                f'<tr><td></td><td>只看“做到 / 没做到”时一致</td><td class="num">{nums(s["binary"], 3)}</td>'
                 f'<td>{gate_chip(s["binary"], gates["binary"], True)}</td></tr>',
-                f'<tr><td></td><td>同章多次通过率的极差（平均）</td><td class="num">{nums(s["spread"])}</td>'
+                f'<tr><td></td><td>同章多次通过率的极差（平均）</td><td class="num">{nums(s["spread"], 3)}</td>'
                 f'<td>{gate_chip(s["spread"], gates["spread"], False)}</td></tr>']
         if c['judgeAgreement']:
             a = c['judgeAgreement']
-            out += [f'<tr><td></td><td>评审之间只看“做到 / 没做到”时一致</td><td class="num">{num(a["binary"])}</td>'
+            out += [f'<tr><td></td><td>评审之间只看“做到 / 没做到”时一致</td><td class="num">{num(a["binary"], 3)}</td>'
                     f'<td>{gate_chip([a["binary"]], gates["judgeBinary"], True)}</td></tr>',
-                    f'<tr><td></td><td>评审之间逐条完全一致</td><td class="num">{num(a["exact"])}</td>'
+                    f'<tr><td></td><td>评审之间逐条完全一致</td><td class="num">{num(a["exact"], 3)}</td>'
                     f'<td><span class="note">诊断，不设线</span></td></tr>']
     for p in pairs:
         s = p['stability']
