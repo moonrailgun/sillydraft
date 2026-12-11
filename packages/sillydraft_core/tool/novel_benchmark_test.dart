@@ -58,6 +58,12 @@ void main() {
       expect((await repo.connectionFor('review'))!.model, 'reviewer');
       expect((await repo.connectionFor('writing'))!.model, 'writer');
       expect(await repo.listTasks(), isEmpty);
+      final meta = jsonDecode(
+        File('${run.dir.path}/run-meta.json').readAsStringSync(),
+      ) as Map;
+      expect(meta['solution'], 'SillyDraft');
+      expect(meta['writerModel'], 'writer');
+      expect(meta['reviewerModel'], 'reviewer');
     },
   );
 

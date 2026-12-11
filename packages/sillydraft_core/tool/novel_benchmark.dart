@@ -16,8 +16,8 @@ Future<void> main(List<String> args) async {
     (s) => s['id'] == args[1],
   );
   final goals = (story['chapters'] as List).cast<String>();
-  if (goals.length != 16 || goals.any((g) => g.isEmpty)) {
-    throw const FormatException('Expected 16 nonempty chapter goals');
+  if (goals.isEmpty || goals.any((g) => g.isEmpty)) {
+    throw const FormatException('Expected nonempty chapter goals');
   }
   // Fast prompt iteration: stop after K chapters; rerun with a larger K resumes.
   final limit =
@@ -26,6 +26,19 @@ Future<void> main(List<String> args) async {
   if (limit < 1 || limit > goals.length) {
     throw FormatException('NOVEL_BENCHMARK_CHAPTERS must be 1-${goals.length}');
   }
+  final writerModel =
+      (Platform.environment['NOVEL_BENCHMARK_WRITER'] ?? '').trim().isNotEmpty
+      ? Platform.environment['NOVEL_BENCHMARK_WRITER']!.trim()
+      : fixture['writer'] as String;
+  final apiKey =
+      (Platform.environment['NOVEL_BENCHMARK_API_KEY'] ?? '').trim().isNotEmpty
+      ? Platform.environment['NOVEL_BENCHMARK_API_KEY']!.trim()
+      : 'magpie';
+  final solutionName =
+      (Platform.environment['NOVEL_BENCHMARK_SOLUTION'] ?? '').trim().isNotEmpty
+      ? Platform.environment['NOVEL_BENCHMARK_SOLUTION']!.trim()
+      : 'SillyDraft';
+  final notes = (Platform.environment['NOVEL_BENCHMARK_NOTES'] ?? '').trim();
   final output = Directory(args[2])..createSync(recursive: true);
   final snapshot = File('${output.path}/fixture.json');
   final serialized = jsonEncode(fixture);
@@ -38,7 +51,7 @@ Future<void> main(List<String> args) async {
     id: 'benchmark',
     name: 'Benchmark Magpie',
     baseUrl: args[3],
-    model: fixture['writer'] as String,
+    model: writerModel,
     contextWindow: 200000,
     maxOutputTokens: 16000,
   );
@@ -55,7 +68,7 @@ Future<void> main(List<String> args) async {
   final runner = TaskRunner(
     repository: repo,
     providerFactory: (config) async =>
-        OpenAICompatibleProvider(config: config, apiKey: 'magpie'),
+        OpenAICompatibleProvider(config: config, apiKey: apiKey),
   );
   final bible = [
     '书名：${story['title']}\n题材：${story['genre']}',
@@ -84,6 +97,16 @@ Future<void> main(List<String> args) async {
       }
       configFile.writeAsStringSync(config);
     }
+    File('${output.path}/run-meta.json').writeAsStringSync(
+      const JsonEncoder.withIndent('  ').convert({
+        'solution': solutionName,
+        'writerModel': connection.model,
+        if (reviewer != null) 'reviewerModel': reviewer.model,
+        'story': args[1],
+        'chapterTarget': fixture['chapterCharacters'],
+        if (notes.isNotEmpty) 'notes': notes,
+      }),
+    );
     await repo.setSetting('connections', {
       'items': [connection.raw, if (reviewer != null) reviewer.raw],
     });
