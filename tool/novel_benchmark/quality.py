@@ -8,6 +8,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import html
 import json
+import os
 from pathlib import Path
 import re
 import statistics
@@ -48,14 +49,56 @@ def read_chapters(run):
     return chapters
 
 
+def spec_path_of(args=None):
+    override = getattr(args, 'spec', None) if args is not None else None
+    return Path(override) if override else SPEC
+
+
+def story_signature(fixture, story_id):
+    story = next(s for s in fixture['stories'] if s['id'] == story_id)
+    return {'chapterCharacters': fixture['chapterCharacters'], 'story': story}
+
+
+def run_metadata(run, fallback_writer=None):
+    """Read solution and actual writer/reviewer model from run-meta.json or run-config.json."""
+    meta_path = run / 'run-meta.json'
+    if meta_path.exists():
+        meta = json.loads(meta_path.read_text())
+        return {
+            'solution': meta.get('solution') or origin(run),
+            'writer': meta.get('writerModel') or fallback_writer or '未知模型',
+            'reviewer': meta.get('reviewerModel'),
+            'notes': meta.get('notes', ''),
+        }
+    cfg_path = run / 'run-config.json'
+    if cfg_path.exists():
+        cfg = json.loads(cfg_path.read_text())
+        writer = (cfg.get('writer') or {}).get('model') if isinstance(cfg.get('writer'), dict) else None
+        reviewer = (cfg.get('reviewer') or {}).get('model') if isinstance(cfg.get('reviewer'), dict) else None
+        return {
+            'solution': origin(run),
+            'writer': writer or fallback_writer or '未知模型',
+            'reviewer': reviewer,
+            'notes': '',
+        }
+    return {
+        'solution': origin(run),
+        'writer': fallback_writer or '未知模型',
+        'reviewer': None,
+        'notes': '',
+    }
+
+
 def load(args, runs):
     fixture = json.loads(args.fixture.read_text())
     story = next(s for s in fixture['stories'] if s['id'] == args.story)
     assert story.get('split') == 'development' or args.holdout, \
         'Holdout story stays sealed; pass --holdout only after the candidate is frozen'
+    expected = story_signature(fixture, args.story)
     for run in runs:
-        assert json.loads((run / 'fixture.json').read_text()) == fixture, f'Fixture mismatch: {run}'
-    return fixture, story, json.loads(SPEC.read_text())
+        run_fixture = json.loads((run / 'fixture.json').read_text())
+        assert story_signature(run_fixture, args.story) == expected, f'Fixture mismatch: {run}'
+    return fixture, story, json.loads(spec_path_of(args).read_text())
 
 
 def author_input(story):
@@ -109,12 +152,14 @@ def file(stem, kind):
     return stem.parent / f'{stem.name}.{kind}'
 
 
-def send(stem, request, base_url):
+def send(stem, request, base_url, api_key=None):
     """Stream one attempt to disk; a broken stream leaves .partial behind."""
     started = time.time()
+    key = api_key or os.environ.get('NOVEL_BENCHMARK_API_KEY', '').strip() or 'magpie'
     req = urllib.request.Request(base_url.rstrip('/') + '/chat/completions',
         json.dumps(request, ensure_ascii=False).encode(),
-        {'Content-Type': 'application/json', 'Authorization': 'Bearer magpie'})
+        {'Content-Type': 'application/json', 'Authorization': f'Bearer {key}',
+         'User-Agent': 'SillyDraft-Benchmark/1.0'})
     with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=1800) as response, \
             file(stem, 'partial').open('wb') as output:
         while chunk := response.read1(65536):
@@ -167,7 +212,7 @@ def request_for(model, system, user, max_tokens, sample):
             'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}]}
 
 
-def run_cells(output, cells, base_url, attempt, workers, cache):
+def run_cells(output, cells, base_url, attempt, workers, cache, api_key=None):
     """Skip cells with a valid result; never resend a retained invalid attempt.
     A valid result is cached by request content and reused by any later output directory."""
     assert 1 <= attempt <= MAX_ATTEMPTS, f'At most {MAX_ATTEMPTS} attempts per cell'
@@ -196,7 +241,7 @@ def run_cells(output, cells, base_url, attempt, workers, cache):
         assert not file(stem, 'partial').exists(), f'Interrupted attempt retained: {stem.name}; use a new --attempt'
         if not file(stem, 'response').exists():
             try:
-                send(stem, request, base_url)
+                send(stem, request, base_url, api_key=api_key)
             except OSError as error:  # nothing complete was received; resending this attempt is not a retry
                 print(f'TRANSPORT {stem.name}: {error}', flush=True)
                 getattr(error, 'close', lambda: None)()
@@ -236,10 +281,11 @@ def record_manifest(output, manifest, prefix_keys):
     save(path, manifest)
 
 
-def warn_self_judging(judges, writer):
+def warn_self_judging(judges, writers):
+    writer_set = {writers} if isinstance(writers, str) else {w for w in writers if w}
     for judge in judges:
-        if judge == writer:
-            print(f'WARNING judge {judge} is also the writer; self-preference may inflate its scores', flush=True)
+        if judge in writer_set:
+            print(f'WARNING judge {judge} is also a writer; self-preference may inflate its scores', flush=True)
 
 
 # --- Checklist judging -----------------------------------------------------
@@ -280,14 +326,21 @@ def check(args):
     fixture, story, spec = load(args, [args.run])
     chapters = read_chapters(args.run)
     sources = number_sources(chapters)
-    record_manifest(args.output, {
+    meta = run_metadata(args.run, fixture.get('writer'))
+    spec_file = spec_path_of(args)
+    manifest = {
         'kind': 'check', 'story': args.story, 'label': args.label or args.run.name,
         'run': str(args.run.resolve()), 'judges': args.judge, 'samples': args.samples,
-        'writer': fixture['writer'], 'target': fixture['chapterCharacters'],
+        'writer': meta['writer'], 'solution': meta['solution'], 'target': fixture['chapterCharacters'],
         'chapterHashes': [digest(c) for c in chapters],
-        'specSha256': digest(SPEC.read_text()), 'scriptSha256': digest(Path(__file__).read_text())},
-        prefix_keys=['chapterHashes'])
-    warn_self_judging(args.judge, fixture['writer'])
+        'specSha256': digest(spec_file.read_text()), 'scriptSha256': digest(Path(__file__).read_text()),
+    }
+    if meta['reviewer']:
+        manifest['reviewer'] = meta['reviewer']
+    if getattr(args, 'spec', None):
+        manifest['specPath'] = str(spec_file.resolve())
+    record_manifest(args.output, manifest, prefix_keys=['chapterHashes'])
+    warn_self_judging(args.judge, [meta['writer'], meta['reviewer']])
     plan = '作者输入（章纲是计划，不是已发生的事实）：'
     cells = []
     for j, model in enumerate(args.judge):
@@ -309,7 +362,8 @@ def check(args):
                     model, sample, items,
                     [plan, author_input(story), f'通读以下全部{len(chapters)}章后核对全书检查点；until 是该项最晚涉及的章：'],
                     body, sources, 16000)))
-    run_cells(args.output, cells, args.base_url, args.attempt, args.workers, args.cache)
+    run_cells(args.output, cells, args.base_url, args.attempt, args.workers, args.cache,
+              api_key=getattr(args, 'api_key', None))
 
 
 # --- Pairwise comparison ---------------------------------------------------
@@ -319,16 +373,26 @@ def compare(args):
     books = [read_chapters(args.left), read_chapters(args.right)]
     count = min(map(len, books))
     numbered = [number_sources(b) for b in books]
-    record_manifest(args.output, {
+    left_meta = run_metadata(args.left, fixture.get('writer'))
+    right_meta = run_metadata(args.right, fixture.get('writer'))
+    spec_file = spec_path_of(args)
+    manifest = {
         'kind': 'compare', 'story': args.story,
         'labels': [args.left_label or args.left.name, args.right_label or args.right.name],
         'runs': [str(args.left.resolve()), str(args.right.resolve())],
-        'judges': args.judge, 'samples': args.samples, 'writer': fixture['writer'],
+        'judges': args.judge, 'samples': args.samples,
+        'writer': left_meta['writer'] if left_meta['writer'] == right_meta['writer'] else f'{left_meta["writer"]} vs {right_meta["writer"]}',
+        'writers': [left_meta['writer'], right_meta['writer']],
+        'solutions': [left_meta['solution'], right_meta['solution']],
         'leftHashes': [digest(c) for c in books[0][:count]],
         'rightHashes': [digest(c) for c in books[1][:count]],
-        'specSha256': digest(SPEC.read_text()), 'scriptSha256': digest(Path(__file__).read_text())},
-        prefix_keys=['leftHashes', 'rightHashes'])
-    warn_self_judging(args.judge, fixture['writer'])
+        'specSha256': digest(spec_file.read_text()), 'scriptSha256': digest(Path(__file__).read_text()),
+    }
+    if getattr(args, 'spec', None):
+        manifest['specPath'] = str(spec_file.resolve())
+    record_manifest(args.output, manifest, prefix_keys=['leftHashes', 'rightHashes'])
+    warn_self_judging(args.judge, [left_meta['writer'], right_meta['writer'],
+                                   left_meta['reviewer'], right_meta['reviewer']])
     dimensions = dims_for(spec, args.story)
     cells = []
     for j, model in enumerate(args.judge):
@@ -352,7 +416,8 @@ def compare(args):
                     cells.append((f'j{j}-c{n:02}-o{order}-s{sample}',
                                   request_for(model, PAIR_SYSTEM, user, 8000, sample),
                                   lambda r, sources=sources: validate_pair(r, dimensions, sources)))
-    run_cells(args.output, cells, args.base_url, args.attempt, args.workers, args.cache)
+    run_cells(args.output, cells, args.base_url, args.attempt, args.workers, args.cache,
+              api_key=getattr(args, 'api_key', None))
 
 
 # --- Report ----------------------------------------------------------------
@@ -422,15 +487,29 @@ def settle(entries):
 
 
 def origin(run):
+    meta_path = run / 'run-meta.json'
+    if meta_path.exists():
+        solution = json.loads(meta_path.read_text()).get('solution')
+        if solution:
+            return solution
     if (run / 'works').is_dir():
         return 'InkOS'
     return 'SillyDraft' if (run / 'library.sqlite').exists() else '未知来源'
 
 
-def check_summary(directory):
+def manifest_spec_path(manifest, override=None):
+    if override:
+        return Path(override)
+    recorded = manifest.get('specPath')
+    return Path(recorded) if recorded and Path(recorded).exists() else SPEC
+
+
+def check_summary(directory, spec_override=None):
     manifest = json.loads((directory / 'manifest.json').read_text())
-    spec = json.loads(SPEC.read_text())
+    spec_file = manifest_spec_path(manifest, spec_override)
+    spec = json.loads(spec_file.read_text())
     run = Path(manifest['run'])
+    meta = run_metadata(run, manifest.get('writer'))
     chapters = read_chapters(run)[:len(manifest['chapterHashes'])]
     story = next(s for s in json.loads((run / 'fixture.json').read_text())['stories'] if s['id'] == manifest['story'])
     judges, samples = manifest['judges'], manifest['samples']
@@ -460,9 +539,9 @@ def check_summary(directory):
                 key = item if item in generic else f'{"全书" if cell == "book" else f"第{cell}章"} {item}'
                 unstable[key] = unstable.get(key, 0) + 1
     settled = {key: {item: settle(entries) for item, entries in table.items()} for key, table in cells.items()}
-    pairs = [(settled[0, cell][item]['verdict'], settled[k, cell][item]['verdict'])
-             for (j, cell) in settled if j == 0 for item in settled[0, cell]
-             for k in per if k > 0 and item in settled.get((k, cell), {})]
+    pairs = [(settled[j1, cell][item]['verdict'], settled[j2, cell][item]['verdict'])
+             for (j1, cell) in settled for item in settled[j1, cell]
+             for j2 in per if j2 > j1 and item in settled.get((j2, cell), {})]
     agreement = {'exact': mean([a == b for a, b in pairs]),
                  'binary': mean([(a == 'met') == (b == 'met') for a, b in pairs])} if pairs else None
     stats = metrics(chapters, spec, manifest['target'])
@@ -481,8 +560,12 @@ def check_summary(directory):
         slopes.append(statistics.linear_regression(*zip(*points)).slope if len(points) >= 2 else None)
     items = book_items(story, spec, len(chapters))
     return {
-        'kind': 'check', 'label': manifest['label'], 'origin': origin(run), 'run': str(run), 'story': story,
-        'judges': judges, 'samples': samples, 'writer': manifest['writer'], 'target': manifest['target'],
+        'kind': 'check', 'label': manifest['label'], 'origin': manifest.get('solution') or meta['solution'],
+        'writer': manifest.get('writer') or meta['writer'],
+        'reviewer': manifest.get('reviewer') or meta['reviewer'],
+        'notes': meta['notes'],
+        'specPath': str(spec_file), 'run': str(run), 'story': story,
+        'judges': judges, 'samples': samples, 'target': manifest['target'],
         'stability': {'exact': [mean(exact[j]) for j in per], 'binary': [mean(binary[j]) for j in per],
                       'spread': [mean(spreads[j]) for j in per],
                       'unstable': sorted(unstable.items(), key=lambda kv: -kv[1])},
@@ -500,28 +583,49 @@ def check_summary(directory):
         'missing': missing, 'texts': chapters}
 
 
-def compare_summary(directory):
+def compare_summary(directory, spec_override=None):
     manifest = json.loads((directory / 'manifest.json').read_text())
-    spec = json.loads(SPEC.read_text())
+    spec_file = manifest_spec_path(manifest, spec_override)
+    spec = json.loads(spec_file.read_text())
     judges, samples, count = manifest['judges'], manifest['samples'], len(manifest['leftHashes'])
     texts = dims_for(spec, manifest['story'])
-    per, dims = range(len(judges)), list(texts)
+    per, all_dims = range(len(judges)), list(texts)
 
-    def left_score(result, order, dimension):
-        winner = result['dimensions'][dimension]['winner']
-        return 0.5 if winner == 'tie' else float((winner == 'A') == (order == 0))
-
-    raw, notes, missing = {}, {}, 0  # raw: (judge, chapter, dimension, order) -> per-sample left scores
+    loaded, seen_dims, missing = {}, set(), 0
     for j in per:
         for n in range(1, count + 1):
             for order in (0, 1):
                 found = samples_of(directory, f'j{j}-c{n:02}-o{order}', samples)
+                loaded[j, n, order] = found
                 missing += found.count(None)
+                for s in found:
+                    if s:
+                        seen_dims.update(s[0]['dimensions'])
+    # Keep spec order; when rendering older compare runs that predate newly added dims, use only judged dims.
+    dims = [d for d in all_dims if d in seen_dims] if seen_dims else all_dims
+    for d in sorted(seen_dims):
+        if d not in texts:
+            texts[d] = d
+            dims.append(d)
+
+    def left_score(result, order, dimension):
+        entry = result['dimensions'].get(dimension)
+        if not entry:
+            return None
+        winner = entry['winner']
+        return 0.5 if winner == 'tie' else float((winner == 'A') == (order == 0))
+
+    raw, notes = {}, {}  # raw: (judge, chapter, dimension, order) -> per-sample left scores
+    for j in per:
+        for n in range(1, count + 1):
+            for order in (0, 1):
+                found = loaded[j, n, order]
                 for d in dims:
                     raw[j, n, d, order] = [left_score(s[0], order, d) if s else None for s in found]
                     if order == 0:  # reason of a sample agreeing with the order-0 median; A is the left run
                         settled = combine(raw[j, n, d, 0])
-                        chosen = next((s for s, v in zip(found, raw[j, n, d, 0]) if s and v == settled), None)
+                        chosen = next((s for s, v in zip(found, raw[j, n, d, 0])
+                                       if s and settled is not None and v == settled and d in s[0]['dimensions']), None)
                         notes[j, n, d] = chosen[0]['dimensions'][d]['reason'] if chosen else ''
 
     def scores(j, keep):
@@ -552,7 +656,9 @@ def compare_summary(directory):
     every = (lambda n, d: True)
     return {
         'kind': 'compare', 'labels': manifest['labels'], 'judges': judges, 'samples': samples,
-        'writer': manifest['writer'], 'chapterCount': count, 'missing': missing,
+        'writer': manifest['writer'], 'writers': manifest.get('writers', [manifest['writer'], manifest['writer']]),
+        'solutions': manifest.get('solutions', []), 'specPath': str(spec_file),
+        'chapterCount': count, 'missing': missing,
         'rate': [rate(j, every) for j in per], 'judgeDirection': direction,
         'stability': {'widest': [max((spread(j, lambda n, dd, d=d: dd == d) for d in dims),
                                      key=lambda v: -1 if v is None else v) for j in per],
@@ -574,7 +680,8 @@ STYLE = '''
 :root {
   --paper: #f6f6f2; --surface: #fdfdfb; --ink: #17171a; --ink-2: #4f4e4a; --muted: #7d7b74;
   --line: #e2e0d8; --axis: #c3c2b7; --wash: #efeee8;
-  --run-1: #2a78d6; --run-2: #eb6834; --run-3: #1baf7a;
+  --run-1: #2a78d6; --run-2: #eb6834; --run-3: #1baf7a; --run-4: #8b5cf6;
+  --run-5: #d97706; --run-6: #db2777; --run-7: #0891b2; --run-8: #4f46e5;
   --good: #0ca30c; --good-ink: #006300; --warn-ink: #8a5a00; --bad: #d03b3b; --bad-ink: #b02a2a;
   --display: "Noto Serif SC", "Songti SC", "STSong", serif;
   --body: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
@@ -583,12 +690,14 @@ STYLE = '''
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --paper: #0f0f10; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #918f88;
   --line: #2c2c2a; --axis: #45443f; --wash: #232321;
-  --run-1: #3987e5; --run-2: #d95926; --run-3: #199e70;
+  --run-1: #3987e5; --run-2: #d95926; --run-3: #199e70; --run-4: #a78bfa;
+  --run-5: #f59e0b; --run-6: #f472b6; --run-7: #22d3ee; --run-8: #818cf8;
   --good-ink: #3cc43c; --warn-ink: #e0a43a; --bad: #e66767; --bad-ink: #f08a8a; color-scheme: dark } }
 :root[data-theme="dark"] {
   --paper: #0f0f10; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #918f88;
   --line: #2c2c2a; --axis: #45443f; --wash: #232321;
-  --run-1: #3987e5; --run-2: #d95926; --run-3: #199e70;
+  --run-1: #3987e5; --run-2: #d95926; --run-3: #199e70; --run-4: #a78bfa;
+  --run-5: #f59e0b; --run-6: #f472b6; --run-7: #22d3ee; --run-8: #818cf8;
   --good-ink: #3cc43c; --warn-ink: #e0a43a; --bad: #e66767; --bad-ink: #f08a8a; color-scheme: dark }
 * { box-sizing: border-box }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.65 var(--body) }
@@ -670,7 +779,7 @@ function chip(item) {
 const avg = vs => { const k = vs.filter(v => v != null); return k.length ? k.reduce((a, b) => a + b, 0) / k.length : null; };
 const who = j => data.judges.length > 1 ? data.judges[j] + ' ' : '';
 function leaf(run, chapter) {
-  const node = el('article', {className: 'leaf', style: '--c: var(--run-' + (run.index + 1) + ')'},
+  const node = el('article', {className: 'leaf', style: '--c: var(--run-' + ((run.index % 8) + 1) + ')'},
     el('header', {}, el('strong', {}, run.label), el('span', {className: 'stat'}, run.origin),
       el('span', {className: 'stat'}, chapter.hanzi + ' 汉字 · 目标比 ' + chapter.targetRatio + ' · 通过率 ' + pct(avg(chapter.overall)) +
         (data.judges.length > 1 ? '（' + chapter.overall.map((v, j) => data.judges[j] + ' ' + pct(v)).join(' · ') + '）' : ''))));
@@ -696,7 +805,7 @@ function pairBlock(pair, n) {
     el('p', {className: 'note'}, '逐章胜率仅供参考，单章对比以检查结果为准。理由中的 A 指 ' + left + '，B 指 ' + right + '。'),
     el('details', {}, el('summary', {}, '各维度判断'),
       chapter.dims.flatMap((dims, j) => dims.map(d => el('div', {className: 'finding'},
-        el('b', {}, who(j) + data.dimNames[d.id] + '：' + (d.score == null ? '无多数' : d.score === 1 ? left + ' 胜' : d.score === 0 ? right + ' 胜' : '平')),
+        el('b', {}, who(j) + (data.dimNames[d.id] || d.id) + '：' + (d.score == null ? '无多数' : d.score === 1 ? left + ' 胜' : d.score === 0 ? right + ' 胜' : '平')),
         el('div', {}, d.reason))))));
 }
 function showChapter(n) {
@@ -722,7 +831,7 @@ chart.querySelectorAll('rect.hit').forEach(hit => {
     const x = +hit.dataset.x;
     guide.setAttribute('x1', x); guide.setAttribute('x2', x); guide.style.opacity = 1;
     tip.replaceChildren(el('b', {}, '第 ' + n + ' 章'), ...data.runs.map(r => el('div', {},
-      el('span', {className: 'swatch', style: 'display:inline-block;margin-right:6px;background:var(--run-' + (r.index + 1) + ')'}),
+      el('span', {className: 'swatch', style: 'display:inline-block;margin-right:6px;background:var(--run-' + ((r.index % 8) + 1) + ')'}),
       r.label + ' ' + pct(r.chapters[n - 1] ? avg(r.chapters[n - 1].overall) : null))));
     const box = chart.getBoundingClientRect(), frame = chart.parentElement.getBoundingClientRect();
     const left = box.left - frame.left + x / 760 * box.width;
@@ -794,7 +903,7 @@ def pass_chart(checks):
     ends = []
     for i, check in enumerate(checks):
         points = [(r['n'], mean(r['overall'])) for r in check['chapters'] if mean(r['overall']) is not None]
-        color = f'var(--run-{i + 1})'
+        color = f'var(--run-{(i % 8) + 1})'
         parts.append(f'<polyline fill="none" stroke="{color}" stroke-width="2" stroke-linejoin="round" points="'
                      + ' '.join(f'{x(n):.1f},{y(v):.1f}' for n, v in points) + '"/>')
         parts += [f'<circle cx="{x(n):.1f}" cy="{y(v):.1f}" r="4" fill="{color}" stroke="var(--surface)" '
@@ -815,12 +924,13 @@ def pass_chart(checks):
     return ''.join(parts) + '</svg>'
 
 
-def render_html(summaries):
-    spec = json.loads(SPEC.read_text())
-    gates = spec['stability']
+def render_html(summaries, spec_override=None):
     checks = [s for s in summaries if s['kind'] == 'check']
     pairs = [s for s in summaries if s['kind'] == 'compare']
     assert checks, 'The report needs at least one check directory'
+    spec_file = Path(spec_override) if spec_override else Path(checks[0].get('specPath') or SPEC)
+    spec = json.loads(spec_file.read_text())
+    gates = spec['stability']
     story = checks[0]['story']
     judges = checks[0]['judges']
     short = [j.split('/')[-1] for j in judges]
@@ -842,21 +952,42 @@ def render_html(summaries):
            'family=Noto+Serif+SC:wght@400;700&family=IBM+Plex+Mono:wght@400;600&display=swap">'
            f'<style>{STYLE}</style></head><body><main>']
 
-    out.append(f'<header style="display:grid;gap:12px"><span class="eyebrow">质量评分卡 · {esc(story.get("genre", ""))}</span>'
+    unique_writers = list(dict.fromkeys(c['writer'] for c in checks))
+    unique_solutions = list(dict.fromkeys(c['origin'] for c in checks))
+    if len(unique_writers) == 1 and len(unique_solutions) > 1:
+        mode_tag = '方案对比'
+        setup_desc = f'同一写作模型 <code>{esc(unique_writers[0])}</code>，由不同解决方案从空白自动写起'
+    elif len(unique_solutions) == 1 and len(unique_writers) > 1:
+        mode_tag = '模型对比'
+        setup_desc = f'同一解决方案 <code>{esc(unique_solutions[0])}</code>，对比 {len(unique_writers)} 个写作模型（{" / ".join(f"<code>{esc(w)}</code>" for w in unique_writers)}）'
+    elif len(unique_writers) > 1:
+        mode_tag = '多方案 / 多模型对比'
+        setup_desc = f'多组方案与写作模型（{" / ".join(f"<code>{esc(w)}</code>" for w in unique_writers)}）各自从空白自动写起'
+    else:
+        mode_tag = '质量评分卡'
+        setup_desc = f'同一写作模型 <code>{esc(unique_writers[0])}</code>，由各自的自动流程从空白写起'
+
+    out.append(f'<header style="display:grid;gap:12px"><span class="eyebrow">{esc(mode_tag)} · {esc(story.get("genre", ""))}</span>'
                f'<h1>《{esc(story["title"])}》</h1><p class="lede">同一份作者输入（设定、文风与 {len(story["chapters"])} 章章纲）、'
-               f'同一写作模型 <code>{esc(checks[0]["writer"])}</code>，由各自的自动流程从空白写起，生成后没有人工修改。'
-               f'评审 {esc(" 与 ".join(judges))}{"交叉评分，数值取两位评审的平均，小字为各自的分数" if len(judges) > 1 else ""}；'
+               f'{setup_desc}，生成后没有人工修改。'
+               f'评审 {esc(" 与 ".join(judges))}{"交叉评分，数值取多位评审的平均，小字为各自的分数" if len(judges) > 1 else ""}；'
                f'每项判断 {checks[0]["samples"]} 次取中位数，温度 0。</p>')
-    if any(s['writer'] in s['judges'] for s in summaries):
-        out.append('<p class="note">注意：评审与写作是同一模型，可能偏向自己的文字。</p>')
+    self_judged = [f'{c["label"]}（{c["writer"]}）' for c in checks
+                   if c['writer'] in c['judges'] or (c.get('reviewer') and c['reviewer'] in c['judges'])]
+    if self_judged:
+        out.append(f'<p class="note">注意：以下对象的写作/内部审读模型与评审重合，可能存在自评偏向：{"、".join(esc(x) for x in self_judged)}。</p>')
     out.append('</header>')
 
     out.append('<section><h2>比较对象</h2><div class="runs">')
     for i, c in enumerate(checks):
         b = c['metrics']
-        out.append(f'<div class="run"><h3><span class="swatch" style="background:var(--run-{i + 1})"></span>'
-                   f'{esc(c["label"])}</h3><span class="stat">{esc(c["origin"])} 自动生成 · {len(c["chapters"])} 章 · '
-                   f'{b["hanzi"]} 汉字（目标比 {b["targetRatio"]}）</span><span class="path">{esc(c["run"])}</span></div>')
+        rev = f' · 审读 {c["reviewer"]}' if c.get('reviewer') else ''
+        note = f'<span class="note">{esc(c["notes"])}</span>' if c.get('notes') else ''
+        out.append(f'<div class="run"><h3><span class="swatch" style="background:var(--run-{(i % 8) + 1})"></span>'
+                   f'{esc(c["label"])}</h3>'
+                   f'<span class="stat">{esc(c["origin"])} · <code>{esc(c["writer"])}</code>{esc(rev)}</span>'
+                   f'<span class="stat">{len(c["chapters"])} 章 · {b["hanzi"]} 汉字（目标比 {b["targetRatio"]}）</span>'
+                   f'{note}<span class="path">{esc(c["run"])}</span></div>')
     out.append('</div></section>')
 
     out.append('<section><h2>评分稳定性</h2><p class="lede">同一输入评多次，看结论是否一致。未达标的部分不能用来比较版本。'
@@ -910,7 +1041,7 @@ def render_html(summaries):
     out.append('<section><h2>总览</h2><p class="lede">粗体是较好的一方。通过率越高越好；目标比越接近 1 越好；'
                'AI 味按每千汉字出现次数计，越低越好。</p><div class="table-wrap"><table><tr><th>指标</th>'
                + ''.join(f'<th class="num"><span class="swatch" style="display:inline-block;margin-right:6px;'
-                         f'background:var(--run-{i + 1})"></span>{esc(c["label"])}</th>' for i, c in enumerate(checks))
+                         f'background:var(--run-{(i % 8) + 1})"></span>{esc(c["label"])}</th>' for i, c in enumerate(checks))
                + '</tr>')
     out.append(group('单章检查'))
     out.append(row('章纲兑现', [c['outline'] for c in checks], 'high'))
@@ -937,7 +1068,7 @@ def render_html(summaries):
 
     out.append('<section><h2>逐章通过率</h2><p class="lede">每章所有检查点（章纲条目与通用检查）的平均通过率，取各评审的平均。'
                '指向某一章查看数值，点击跳到该章对照。</p><div class="chart"><div class="legend">'
-               + ''.join(f'<span><span class="swatch" style="background:var(--run-{i + 1})"></span>{esc(c["label"])}</span>'
+               + ''.join(f'<span><span class="swatch" style="background:var(--run-{(i % 8) + 1})"></span>{esc(c["label"])}</span>'
                          for i, c in enumerate(checks))
                + f'</div>{pass_chart(checks)}<div class="tip" id="pass-tip" hidden></div></div></section>')
 
@@ -975,7 +1106,7 @@ def render_html(summaries):
                    f'<th class="num">交换顺序一致</th></tr>')
         for d in p['dims']:
             width = 0 if headline(d['rate']) is None else headline(d['rate']) * 100
-            out.append(f'<tr><td>{esc(dim_names[d["id"]])}<div class="note">{esc(d["text"].split("：", 1)[-1])}</div></td>'
+            out.append(f'<tr><td>{esc(dim_names.get(d["id"], d["text"].split("：")[0]))}<div class="note">{esc(d["text"].split("：", 1)[-1])}</div></td>'
                        f'<td class="num">{num(headline(d["rate"]))}{detail(d["rate"])}</td><td><div class="bar"><i style="width:{width:.0f}%"></i>'
                        f'<b></b></div></td><td class="num">{nums(d["spread"])}</td><td class="num">{nums(d["order"])}</td></tr>')
         out.append('</table></div></section>')
@@ -996,7 +1127,7 @@ def render_html(summaries):
                f'缺少有效结果的样本：{"；".join(f"{esc(s.get("label") or " 对 ".join(s["labels"]))} {s["missing"]}" for s in summaries)}。</p></section>')
 
     payload = {'dimNames': dim_names, 'checkNames': names, 'judges': short,
-               'runs': [{'index': i, 'label': c['label'], 'origin': c['origin'], 'texts': c['texts'],
+               'runs': [{'index': i, 'label': c['label'], 'origin': f'{c["origin"]} · {c["writer"]}', 'texts': c['texts'],
                          'chapters': [{k: r[k] for k in ('n', 'goal', 'hanzi', 'targetRatio', 'overall', 'items')}
                                       for r in c['chapters']]} for i, c in enumerate(checks)],
                'pairs': [{'labels': p['labels'], 'chapters': p['chapters']} for p in pairs]}
@@ -1006,12 +1137,13 @@ def render_html(summaries):
     return ''.join(out)
 
 
-def report(directories):
+def report(directories, spec_override=None):
     summaries = []
     for directory in directories:
         kind = json.loads((directory / 'manifest.json').read_text())['kind']
-        summaries.append(check_summary(directory) if kind == 'check' else compare_summary(directory))
-    return render_html(summaries)
+        summaries.append(check_summary(directory, spec_override=spec_override) if kind == 'check'
+                         else compare_summary(directory, spec_override=spec_override))
+    return render_html(summaries, spec_override=spec_override)
 
 
 if __name__ == '__main__':
@@ -1023,6 +1155,7 @@ if __name__ == '__main__':
     for sub in (m, c, p):
         sub.add_argument('fixture', type=Path)
         sub.add_argument('story')
+        sub.add_argument('--spec', type=Path, default=None, help='Alternative quality-spec JSON (default: quality-spec.json)')
         sub.add_argument('--holdout', action='store_true', help='Score a sealed story after freezing the candidate')
     m.add_argument('run', type=Path)
     c.add_argument('run', type=Path)
@@ -1035,6 +1168,7 @@ if __name__ == '__main__':
         sub.add_argument('output', type=Path)
         sub.add_argument('base_url')
         sub.add_argument('--judge', action='append', required=True, help='Judge model; repeat for several')
+        sub.add_argument('--api-key', default=None, help='Bearer API key (default: NOVEL_BENCHMARK_API_KEY or magpie)')
         sub.add_argument('--samples', type=int, default=3, help='Judgments per cell, scored by the median')
         sub.add_argument('--attempt', type=int, default=1)
         sub.add_argument('--workers', type=int, default=4)
@@ -1042,13 +1176,14 @@ if __name__ == '__main__':
     r = commands.add_parser('report', help='Write an HTML scorecard from check and compare directories')
     r.add_argument('html', type=Path)
     r.add_argument('directories', type=Path, nargs='+')
+    r.add_argument('--spec', type=Path, default=None, help='Override spec path when rendering report')
     args = parser.parse_args()
     if args.command == 'metrics':
         fixture, _, spec = load(args, [args.run])
         print(json.dumps(metrics(read_chapters(args.run), spec, fixture['chapterCharacters']),
                          ensure_ascii=False, indent=2))
     elif args.command == 'report':
-        args.html.write_text(report(args.directories))
+        args.html.write_text(report(args.directories, spec_override=args.spec))
         print(args.html.resolve())
     else:
         assert args.samples >= 1
