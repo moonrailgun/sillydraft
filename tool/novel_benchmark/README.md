@@ -168,3 +168,17 @@ python3 tool/novel_benchmark/quality.py report <报告.html> <检查输出目录
 - 前面章节或标准有改动时拒绝续跑，需要换新目录。
 
 判断改动是否有效之前，先比较两次未改代码的生成（例如 `sillydraft-v3-projection` 与 `sillydraft-v3-control-projection`），看清随机波动有多大。
+
+## 通用评估技能：方案对比与模型对比（`novel-eval`）
+
+完整的标准化操作手册已封装为仓库内技能 [`.agents/skills/novel-eval/SKILL.md`](../../.agents/skills/novel-eval/SKILL.md)，支持：
+- **方案 vs 方案**：SillyDraft、InkOS、纯模型基线（`direct_model.py`）及任意外部方案导入（`import_run.py pack`）；
+- **模型 vs 模型**：`capture_proxy.py` 支持 `--upstream` / `--api-key`，`novel_benchmark.dart` / `inkos.mjs` 支持 `NOVEL_BENCHMARK_WRITER`、`NOVEL_BENCHMARK_CHAPTERS` 覆盖，`direct_model.py` 提供统一提示词的纯模型直连基线，`quality.py` 允许不同 `writerModel` 的 run 并排比较并在报告中自动识别「模型对比 / 方案对比」及逐对象标注自评告警；
+- **多题材原创题集**：`fixtures-genres.json` + `--spec tool/novel_benchmark/quality-spec-genres.json`（保留原冻结 `quality-spec.json` 不变），涵盖女频古言快穿（`brocade_ledger`）、无限智斗（`seven_day_game`，对标《十日终焉》赛道）、民俗戏道末世（`opera_ash`，对标《我不是戏神》赛道）、玄幻（`sword_furnace`）、科幻（`orbital_salvage`）、都市鉴宝（`antique_eye`）、规则怪谈（`rule_hospital`）、历史权谋（`salt_envoy`）、年代实业（`factory_1988`）和留出刑侦推理（`mirror_detective`）；
+- **本地参考样本校准**：`import_run.py calibrate` 针对本地合法参考样章计算离线指标四分位基线并与待评 run 对照。
+
+本地扩展测试（无真实模型请求）：
+
+```sh
+python3 -m unittest discover -s tool/novel_benchmark -p 'eval_extensions_test.py' -v
+```
